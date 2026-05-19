@@ -1,343 +1,412 @@
-import React, { useState, useRef, useCallback } from 'react';
-import { Upload, ArrowRight, Download, RefreshCw, CheckCircle2, LayoutGrid, GripHorizontal } from 'lucide-react';
+import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import Cropper, { Area, Point } from 'react-easy-crop';
+import { Upload, Camera, Check, Download, AlertCircle, Maximize2 } from 'lucide-react';
+import { detectPose, calculateHumanStats, AlignedDimensions } from './services/poseDetection';
+import { CollageCanvas } from './components/CollageCanvas';
+import confetti from 'canvas-confetti';
 
-interface PhotoState {
-  src: string;
-  crop: Point;
-  zoom: number;
-  croppedAreaPixels: Area | null;
+interface ImageData {
+  file: File | null;
+  img: HTMLImageElement | null;
+  stats: AlignedDimensions | null;
+  loading: boolean;
+  error: string | null;
 }
+
+const initialImageData: ImageData = {
+  file: null,
+  img: null,
+  stats: null,
+  loading: false,
+  error: null,
+};
 
 export default function App() {
-  const [before, setBefore] = useState<PhotoState | null>(null);
-  const [after, setAfter] = useState<PhotoState | null>(null);
-  const [activeStep, setActiveStep] = useState<'upload' | 'align' | 'result'>('upload');
-  const [resultImage, setResultImage] = useState<string | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [showGrid, setShowGrid] = useState(true);
+  const [before, setBefore] = useState<ImageData>(initialImageData);
+  const [after, setAfter] = useState<ImageData>(initialImageData);
+  const [aspectRatio, setAspectRatio] = useState<'1:1' | '9:16'>('1:1');
+  const [step, setStep] = useState<'upload' | 'result'>('upload');
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Overlay toggles
+  const [showGrid, setShowGrid] = useState(false);
+  const [showAxis, setShowAxis] = useState(false);
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>, type: 'before' | 'after') => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const initialState = { 
-          src: event.target?.result as string, 
-          crop: { x: 0, y: 0 }, 
-          zoom: 1, 
-          croppedAreaPixels: null 
-        };
-        if (type === 'before') setBefore(initialState);
-        else setAfter(initialState);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const onCropChange = (type: 'before' | 'after', crop: Point) => {
-    if (type === 'before') setBefore(prev => prev ? { ...prev, crop } : null);
-    else setAfter(prev => prev ? { ...prev, crop } : null);
-  };
-
-  const onZoomChange = (type: 'before' | 'after', zoom: number) => {
-    if (type === 'before') setBefore(prev => prev ? { ...prev, zoom } : null);
-    else setAfter(prev => prev ? { ...prev, zoom } : null);
-  };
-
-  const onCropComplete = useCallback((type: 'before' | 'after', croppedArea: Area, croppedAreaPixels: Area) => {
-    if (type === 'before') setBefore(prev => prev ? { ...prev, croppedAreaPixels } : null);
-    else setAfter(prev => prev ? { ...prev, croppedAreaPixels } : null);
-  }, []);
-
-  const createImage = (url: string): Promise<HTMLImageElement> =>
-    new Promise((resolve, reject) => {
-      const image = new Image();
-      image.addEventListener('load', () => resolve(image));
-      image.addEventListener('error', (error) => reject(error));
-      image.src = url;
-    });
-
-  const getCroppedCanvas = async (imageSrc: string, pixelCrop: Area) => {
-    const image = await createImage(imageSrc);
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-
-    if (!ctx) return null;
-
-    canvas.width = pixelCrop.width;
-    canvas.height = pixelCrop.height;
-
-    ctx.drawImage(
-      image,
-      pixelCrop.x,
-      pixelCrop.y,
-      pixelCrop.width,
-      pixelCrop.height,
-      0,
-      0,
-      pixelCrop.width,
-      pixelCrop.height
-    );
-
-    return canvas;
-  };
-
-  const generateResult = async () => {
-    if (!before?.croppedAreaPixels || !after?.croppedAreaPixels) return;
+  const processImage = async (file: File, type: 'before' | 'after') => {
+    const setter = type === 'before' ? setBefore : setAfter;
     
-    setIsGenerating(true);
+    setter(prev => ({ ...prev, file, loading: true, error: null }));
+
     try {
-      const canvasBefore = await getCroppedCanvas(before.src, before.croppedAreaPixels);
-      const canvasAfter = await getCroppedCanvas(after.src, after.croppedAreaPixels);
-
-      if (!canvasBefore || !canvasAfter) return;
-
-      const finalCanvas = canvasRef.current;
-      if (!finalCanvas) return;
-      const ctx = finalCanvas.getContext('2d');
-      if (!ctx) return;
-
-      const targetWidth = 800;
-      const targetHeight = 1600;
-
-      finalCanvas.width = targetWidth * 2;
-      finalCanvas.height = targetHeight;
-
-      ctx.drawImage(canvasBefore, 0, 0, targetWidth, targetHeight);
-      ctx.drawImage(canvasAfter, targetWidth, 0, targetWidth, targetHeight);
-
-      ctx.strokeStyle = "white";
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.moveTo(targetWidth, 0);
-      ctx.lineTo(targetWidth, targetHeight);
-      ctx.stroke();
-
-      ctx.fillStyle = "rgba(0,0,0,0.6)";
-      ctx.fillRect(40, 40, 120, 60);
-      ctx.fillRect(targetWidth + 40, 40, 160, 60);
+      const img = new Image();
+      const reader = new FileReader();
       
-      ctx.fillStyle = "white";
-      ctx.font = "bold 32px Inter, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("ДО", 100, 82);
-      ctx.fillText("ПОСЛЕ", targetWidth + 120, 82);
+      const loadImage = new Promise<HTMLImageElement>((resolve, reject) => {
+        reader.onload = (e) => {
+          img.src = e.target?.result as string;
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+        };
+        reader.readAsDataURL(file);
+      });
 
-      setResultImage(finalCanvas.toDataURL('image/jpeg', 0.95));
-      setActiveStep('result');
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setIsGenerating(false);
+      const loadedImg = await loadImage;
+      const results = await detectPose(loadedImg);
+      const stats = calculateHumanStats(results);
+
+      if (!stats) {
+        setter(prev => ({ 
+          ...prev, 
+          loading: false, 
+          error: 'Не удалось найти фигуру человека. Пожалуйста, используйте фото в полный рост.' 
+        }));
+        return;
+      }
+
+      setter(prev => ({ 
+        ...prev, 
+        img: loadedImg, 
+        stats, 
+        loading: false 
+      }));
+
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Ошибка при обработке изображения.';
+      setter(prev => ({ ...prev, loading: false, error: message }));
     }
   };
 
-  const resetAll = () => {
-    setBefore(null);
-    setAfter(null);
-    setResultImage(null);
-    setActiveStep('upload');
+  const onDrop = (e: React.DragEvent, type: 'before' | 'after') => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (file && file.type.startsWith('image/')) {
+      processImage(file, type);
+    }
   };
 
+  const handleDownload = () => {
+    const canvas = document.getElementById('collage-preview') as HTMLCanvasElement;
+    if (!canvas) return;
+
+    const link = document.createElement('a');
+    link.download = `pro-align-collage-${Date.now()}.jpg`;
+    link.href = canvas.toDataURL('image/jpeg', 0.9);
+    link.click();
+    confetti({
+      particleCount: 100,
+      spread: 70,
+      origin: { y: 0.6 }
+    });
+  };
+
+  const reset = () => {
+    setBefore(initialImageData);
+    setAfter(initialImageData);
+    setStep('upload');
+  };
+
+  const canGenerate = before.stats && after.stats && !before.loading && !after.loading;
+
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#1D1D1F] font-sans">
-      <div className="max-w-7xl mx-auto p-4 md:p-8">
-        <header className="flex flex-col md:flex-row items-center justify-between gap-6 mb-12">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-orange-500 rounded-2xl flex items-center justify-center shadow-lg shadow-orange-200">
-              <LayoutGrid className="text-white w-7 h-7" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-black tracking-tighter uppercase">ФОТО <span className="text-orange-500">СРАВНИТЕЛЬ</span></h1>
-              <p className="text-gray-400 text-sm font-medium">Создание идеальных коллажей "До и После"</p>
-            </div>
+    <div className="min-h-screen flex flex-col items-center">
+      {/* Header */}
+      <header className="h-16 w-full bg-white border-b border-slate-200 flex items-center justify-between px-8 shrink-0 z-10 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 bg-blue-600 rounded-md flex items-center justify-center">
+            <Maximize2 className="text-white w-5 h-5" />
           </div>
-          
-          {activeStep !== 'upload' && (
-            <motion.button 
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              onClick={resetAll}
-              className="flex items-center gap-2 px-6 py-3 bg-white border border-gray-200 rounded-2xl text-gray-500 hover:text-black hover:border-gray-300 transition-all font-bold shadow-sm"
-            >
-              <RefreshCw className="w-4 h-4" /> Начать заново
-            </motion.button>
-          )}
-        </header>
+          <h1 className="text-xl font-bold tracking-tight text-slate-800 uppercase">
+            Pro-Align <span className="text-blue-600 italic font-medium">Collage</span>
+          </h1>
+        </div>
+        
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-100">
+            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></div>
+            <span className="text-[10px] font-bold uppercase tracking-wider">Приватность 100% (Локальный ИИ)</span>
+          </div>
+          <button className="text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors">
+            Документация
+          </button>
+        </div>
+      </header>
 
-        <main>
-          {activeStep === 'upload' && (
-            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-12">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <UploadCard 
-                  title="Фото ДО" 
-                  image={before?.src} 
-                  onUpload={(e) => handleImageUpload(e, 'before')} 
-                  id="up-before" 
-                />
-                <UploadCard 
-                  title="Фото ПОСЛЕ" 
-                  image={after?.src} 
-                  onUpload={(e) => handleImageUpload(e, 'after')} 
-                  id="up-after" 
-                />
-              </div>
-              
-              <div className="flex justify-center flex-col items-center gap-4">
-                <button
-                  disabled={!before || !after}
-                  onClick={() => setActiveStep('align')}
-                  className={`
-                    group flex items-center gap-4 px-16 py-6 rounded-3xl text-2xl font-black transition-all duration-300
-                    ${!before || !after 
-                      ? 'bg-gray-100 text-gray-300 cursor-not-allowed' 
-                      : 'bg-orange-500 text-white shadow-[0_20px_50px_rgba(249,115,22,0.3)] hover:bg-orange-600 hover:scale-105 active:scale-95'}
-                  `}
-                >
-                  Настроить масштаб <ArrowRight className="w-8 h-8 group-hover:translate-x-2 transition-transform" />
-                </button>
-                <p className="text-gray-400 text-sm font-medium">После нажатия вы сможете вручную выровнять фотографии</p>
-              </div>
-            </motion.div>
-          )}
-
-          {activeStep === 'align' && before && after && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
-              <div className="bg-white border border-gray-100 p-6 rounded-3xl shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-                <div className="flex flex-col">
-                  <span className="font-black text-lg">Выравнивание роста</span>
-                  <p className="text-sm text-gray-500">Увеличьте и переместите фото так, чтобы уровень головы и стоп совпадал на обеих линиях сетки.</p>
+      <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 md:px-8 py-10 flex flex-col lg:flex-row gap-8 items-start relative">
+        <div className="flex-1 w-full flex flex-col items-center min-w-0">
+          <AnimatePresence mode="wait">
+            {step === 'upload' ? (
+              <motion.div 
+                key="upload-view"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20, scale: 0.98 }}
+                className="w-full flex flex-col gap-8"
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 flex-1 min-h-[500px]">
+                  {/* Before Container */}
+                  <UploadSlot 
+                    type="ДО"
+                    data={before}
+                    onDrop={onDrop}
+                    onSelect={(file) => processImage(file, 'before')}
+                  />
+                  
+                  {/* After Container */}
+                  <UploadSlot 
+                    type="ПОСЛЕ"
+                    data={after}
+                    onDrop={onDrop}
+                    onSelect={(file) => processImage(file, 'after')}
+                  />
                 </div>
-                <button 
-                  onClick={() => setShowGrid(!showGrid)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${showGrid ? 'bg-orange-100 text-orange-600' : 'bg-gray-100 text-gray-400'}`}
-                >
-                  <GripHorizontal className="w-4 h-4" /> {showGrid ? 'Скрыть сетку' : 'Показать сетку'}
-                </button>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-[600px] md:h-[700px] relative">
-                {showGrid && (
-                  <div className="absolute inset-0 pointer-events-none z-10 hidden md:block">
-                    <div className="absolute top-[20%] left-0 right-0 border-t-2 border-orange-500/40 border-dashed flex justify-center">
-                      <span className="bg-orange-500 text-white text-[10px] px-2 py-0.5 rounded-full -mt-2 font-black">УРОВЕНЬ ГОЛОВЫ</span>
+                <div className="flex justify-center mt-4">
+                  <button
+                    disabled={!canGenerate}
+                    onClick={() => setStep('result')}
+                    className={`px-12 py-4 rounded font-bold text-sm transition-all flex items-center gap-3 shadow-lg uppercase tracking-widest
+                      ${canGenerate 
+                        ? 'bg-blue-600 text-white hover:bg-blue-500 shadow-blue-900/10' 
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'}`}
+                  >
+                    СОЗДАТЬ КОЛЛАЖ
+                    {canGenerate && <Check className="w-5 h-5" />}
+                  </button>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div 
+                key="result-view"
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="w-full flex flex-col items-center gap-8"
+              >
+                <div className="relative w-full flex justify-center">
+                  {before.img && after.img && before.stats && after.stats && (
+                    <div className="bg-white shadow-2xl rounded-sm border border-slate-200 overflow-hidden relative group max-w-full">
+                      <CollageCanvas 
+                        beforeImg={before.img}
+                        afterImg={after.img}
+                        beforeStats={before.stats}
+                        afterStats={after.stats}
+                        aspectRatio={aspectRatio}
+                        showGrid={showGrid}
+                        showAxis={showAxis}
+                        onExport={() => {}}
+                      />
+                      
+                      {/* Perspective Labels */}
+                      <div className="absolute top-4 left-4 z-20 px-3 py-1 bg-black/50 text-white text-[10px] font-bold uppercase tracking-[0.2em] rounded backdrop-blur-md select-none">
+                        ДО
+                      </div>
+                      <div className="absolute top-4 right-4 z-20 px-3 py-1 bg-blue-600 text-white text-[10px] font-bold uppercase tracking-[0.2em] rounded shadow-lg shadow-blue-900/40 select-none">
+                        ПОСЛЕ
+                      </div>
                     </div>
-                    <div className="absolute bottom-[20%] left-0 right-0 border-t-2 border-blue-500/40 border-dashed flex justify-center">
-                      <span className="bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded-full -mt-2 font-black">УРОВЕНЬ СТОП</span>
-                    </div>
+                  )}
+                  
+                  {/* Floating Stats Overlay */}
+                  <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex gap-3 z-30">
+                     <div className="px-4 py-3 bg-white/95 backdrop-blur-md border border-slate-200 rounded shadow-xl min-w-[120px]">
+                        <span className="text-[9px] text-slate-400 font-bold uppercase tracking-widest block mb-1">Коэф. Масштаба</span>
+                        <span className="text-blue-600 font-mono text-sm font-bold">
+                          {(before.stats!.height / after.stats!.height).toFixed(3)}x
+                        </span>
+                     </div>
                   </div>
-                )}
-
-                <div className="relative bg-black rounded-3xl overflow-hidden border-4 border-white shadow-xl">
-                  <Cropper
-                    image={before.src}
-                    crop={before.crop}
-                    zoom={before.zoom}
-                    aspect={1/2}
-                    onCropChange={(c) => onCropChange('before', c)}
-                    onCropComplete={(_, p) => onCropComplete('before', _, p)}
-                    onZoomChange={(z) => onZoomChange('before', z)}
-                    showGrid={false}
-                    restrictPosition={false}
-                  />
-                  <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md text-white px-4 py-1 rounded-full text-xs font-black tracking-widest uppercase">До</div>
                 </div>
 
-                <div className="relative bg-black rounded-3xl overflow-hidden border-4 border-white shadow-xl">
-                  <Cropper
-                    image={after.src}
-                    crop={after.crop}
-                    zoom={after.zoom}
-                    aspect={1/2}
-                    onCropChange={(c) => onCropChange('after', c)}
-                    onCropComplete={(_, p) => onCropComplete('after', _, p)}
-                    onZoomChange={(z) => onZoomChange('after', z)}
-                    showGrid={false}
-                    restrictPosition={false}
-                  />
-                  <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md text-white px-4 py-1 rounded-full text-xs font-black tracking-widest uppercase">После</div>
+                <div className="flex flex-col items-center gap-3">
+                  <button 
+                    onClick={handleDownload}
+                    className="px-12 py-4 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-sm transition-all shadow-lg shadow-blue-900/20 flex items-center gap-3 uppercase tracking-widest active:scale-95"
+                  >
+                    СКАЧАТЬ КОЛЛАЖ
+                    <Download className="w-5 h-5" />
+                  </button>
+                  <button 
+                    onClick={reset}
+                    className="px-8 py-2 text-slate-400 hover:text-slate-600 bg-slate-100 hover:bg-slate-200 rounded font-bold text-[10px] uppercase tracking-widest transition-colors active:scale-95"
+                  >
+                    Начать заново
+                  </button>
                 </div>
-              </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
-              <div className="flex justify-center pt-8">
-                <button
-                  onClick={generateResult}
-                  disabled={isGenerating}
-                  className="flex items-center gap-3 px-16 py-6 bg-gray-900 text-white rounded-3xl text-2xl font-black shadow-2xl hover:bg-black hover:scale-105 active:scale-95 transition-all disabled:opacity-50"
-                >
-                  {isGenerating ? <RefreshCw className="w-8 h-8 animate-spin" /> : <CheckCircle2 className="w-8 h-8" />}
-                  Готово, сохранить!
-                </button>
-              </div>
-            </motion.div>
-          )}
-
-          {activeStep === 'result' && resultImage && (
-            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="space-y-8 flex flex-col items-center">
-              <div className="bg-white p-2 rounded-[32px] shadow-2xl overflow-hidden ring-1 ring-gray-100 max-w-4xl w-full">
-                <img src={resultImage} alt="Результат" className="w-full h-auto rounded-[24px]" />
-              </div>
-              
-              <div className="flex flex-col md:flex-row gap-6">
-                <button
-                  onClick={() => {
-                    const link = document.createElement('a');
-                    link.download = 'sravnenie-do-posle.jpg';
-                    link.href = resultImage;
-                    link.click();
-                  }}
-                  className="flex items-center justify-center gap-4 px-12 py-6 bg-orange-500 text-white rounded-3xl text-2xl font-black shadow-xl shadow-orange-200 hover:bg-orange-600 transition-all active:scale-95"
-                >
-                  <Download className="w-8 h-8" /> Скачать итог
-                </button>
-
-                <button
-                  onClick={resetAll}
-                  className="flex items-center justify-center gap-4 px-12 py-6 bg-white border-2 border-gray-100 text-gray-900 rounded-3xl text-xl font-bold hover:bg-gray-50 transition-all active:scale-95"
-                >
-                  Другие фото
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </main>
-      </div>
-      <canvas ref={canvasRef} className="hidden" />
-    </div>
-  );
-}
-
-function UploadCard({ title, image, onUpload, id }: { title: string, image?: string, onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void, id: string }) {
-  return (
-    <div className="space-y-4">
-      <span className="text-xs font-black text-gray-400 tracking-[0.2em] uppercase ml-2">{title}</span>
-      <div className={`relative h-[400px] md:h-[550px] rounded-[40px] border-4 border-dashed transition-all duration-500 flex flex-col items-center justify-center overflow-hidden ${image ? 'border-transparent shadow-xl' : 'border-gray-200 hover:border-orange-400 hover:bg-white'}`}>
-        {!image ? (
-          <label htmlFor={id} className="absolute inset-0 cursor-pointer flex flex-col items-center justify-center p-12 text-center group">
-            <div className="w-24 h-24 bg-gray-50 rounded-[32px] flex items-center justify-center mb-6 group-hover:bg-orange-50 group-hover:scale-110 transition-all duration-500">
-              <Upload className="w-10 h-10 text-gray-300 group-hover:text-orange-500 transition-colors" />
+        {/* Global Settings Panel */}
+        <div className="w-full lg:w-[320px] shrink-0 sticky top-10">
+          <div className="p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
+            <div className="flex items-center gap-2 mb-6 border-b border-slate-100 pb-3">
+              <div className="w-1.5 h-4 bg-blue-600 rounded-full" />
+              <h3 className="text-[11px] font-black text-slate-800 uppercase tracking-widest">Аналитика</h3>
             </div>
-            <p className="text-xl font-black text-gray-900 mb-2">Выберите файл</p>
-            <p className="text-gray-400 font-medium">или перетащите изображение сюда</p>
-            <input id={id} type="file" accept="image/*" className="hidden" onChange={onUpload} />
-          </label>
-        ) : (
-          <div className="relative w-full h-full group">
-            <img src={image} alt="Загружено" className="w-full h-full object-cover" />
-            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center backdrop-blur-sm">
-              <label htmlFor={id} className="cursor-pointer bg-white px-8 py-4 rounded-2xl font-black text-gray-900 shadow-xl hover:scale-110 active:scale-95 transition-transform">
-                Заменить фото
-              </label>
-              <input id={id} type="file" accept="image/*" className="hidden" onChange={onUpload} />
+            
+            <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">Настройки Формата</h3>
+            <div className="grid grid-cols-2 gap-2 mb-8">
+              <button 
+                onClick={() => setAspectRatio('1:1')}
+                className={`py-3 px-3 rounded text-[11px] font-bold border transition-all flex items-center justify-center gap-2 ${aspectRatio === '1:1' ? 'bg-blue-600 border-blue-600 text-white shadow-md' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+              >
+                <div className={`w-3 h-3 border ${aspectRatio === '1:1' ? 'border-white' : 'border-slate-400'} rounded-sm`} />
+                1:1
+              </button>
+              <button 
+                onClick={() => setAspectRatio('9:16')}
+                className={`py-3 px-3 rounded text-[11px] font-bold border transition-all flex items-center justify-center gap-2 ${aspectRatio === '9:16' ? 'bg-blue-600 border-blue-600 text-white shadow-md' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+              >
+                <div className={`w-2 h-3.5 border ${aspectRatio === '9:16' ? 'border-white' : 'border-slate-400'} rounded-sm`} />
+                9:16
+              </button>
+            </div>
+
+            <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-4 px-1">Слои Анализа</h3>
+            <div className="space-y-2">
+              <Toggle label="Диагностическая сетка" active={showGrid} onClick={() => setShowGrid(!showGrid)} />
+              <Toggle label="Центральная ось" active={showAxis} onClick={() => setShowAxis(!showAxis)} />
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      </main>
+
+      {/* Status Bar */}
+      <footer className="h-12 w-full bg-white border-t border-slate-200 px-8 flex items-center justify-between shrink-0 font-sans">
+        <div className="flex items-center gap-6 text-[11px] font-medium text-slate-500">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 bg-blue-500 rounded-full"></span>
+            Mediapipe AI Engine Активен
+          </div>
+          <span className="w-px h-4 bg-slate-200"></span>
+          <div className="flex items-center gap-1.5 uppercase tracking-wider font-bold text-slate-400">
+             v1.4.0-Stable
+          </div>
+        </div>
+        <div className="flex items-center gap-4 text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+           <AlertCircle className="w-3.5 h-3.5 text-slate-300" />
+           Безопасная Среда Обработки
+        </div>
+      </footer>
     </div>
   );
 }
 
+function Toggle({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button 
+      onClick={onClick}
+      className={`w-full flex items-center justify-between p-3 rounded-lg border transition-all ${active ? 'bg-slate-50 border-slate-200' : 'border-transparent opacity-60'}`}
+    >
+      <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{label}</span>
+      <div className={`w-8 h-4 rounded-full relative transition-colors ${active ? 'bg-blue-600' : 'bg-slate-200'}`}>
+        <motion.div 
+          animate={{ x: active ? 16 : 2 }}
+          transition={{ type: "spring", stiffness: 500, damping: 30 }}
+          className="absolute top-1 w-2 h-2 bg-white rounded-full shadow-sm"
+        />
+      </div>
+    </button>
+  );
+}
+
+function UploadSlot({ type, data, onDrop, onSelect }: { 
+  type: string; 
+  data: ImageData;
+  onDrop: (e: React.DragEvent, type: 'before' | 'after') => void;
+  onSelect: (file: File) => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const internalLabel = type === 'ДО' ? 'before' : 'after';
+
+  return (
+    <div 
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => onDrop(e, internalLabel as 'before' | 'after')}
+      className="relative flex-1 bg-white rounded-sm border border-slate-200 flex flex-col items-center justify-center overflow-hidden transition-all hover:border-blue-400 group shadow-lg"
+    >
+      {data.img ? (
+        <div className="relative w-full h-full">
+          <img src={data.img.src} alt={type} className="w-full h-full object-cover" />
+          <div className="absolute top-4 left-4 z-20 px-3 py-1 bg-black/50 text-white text-[10px] font-bold uppercase tracking-[0.2em] rounded backdrop-blur-md">
+             {type}
+          </div>
+          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+             <button 
+              onClick={() => fileInputRef.current?.click()}
+              className="bg-white text-slate-900 px-6 py-2 rounded font-bold text-xs shadow-xl uppercase tracking-widest"
+             >
+                ЗАМЕНИТЬ
+             </button>
+          </div>
+        </div>
+      ) : (
+        <div 
+          onClick={() => fileInputRef.current?.click()}
+          className="cursor-pointer flex flex-col items-center gap-6 p-12 text-center w-full h-full bg-slate-50/50 hover:bg-white transition-colors"
+        >
+          <div className="relative">
+            <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center group-hover:scale-110 transition-transform shadow-sm">
+              <Upload className="text-blue-600 w-8 h-8" />
+            </div>
+            <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center shadow-lg transform rotate-12">
+               <Camera className="text-white w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <span className="block text-3xl font-black text-slate-300 uppercase tracking-tighter mb-2 select-none group-hover:text-blue-600/20 transition-colors">
+              {type}
+            </span>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-[0.2em]">Перетащите фото или нажмите</p>
+          </div>
+        </div>
+      )}
+
+      {/* Loading Overlay */}
+      {data.loading && (
+        <div className="absolute inset-0 bg-white/90 backdrop-blur-xl flex flex-col items-center justify-center z-50 text-center px-6">
+          <div className="relative w-56 h-72 border border-slate-200 rounded overflow-hidden shadow-2xl bg-white p-2">
+             <div className="w-full h-full bg-slate-100 rounded overflow-hidden relative">
+                {data.file && <img src={URL.createObjectURL(data.file)} className="w-full h-full object-cover opacity-20 grayscale scale-110" />}
+                <motion.div 
+                  animate={{ top: ['0%', '100%', '0%'] }}
+                  transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
+                  className="absolute left-0 w-full h-[2px] scanning-line z-20"
+                />
+             </div>
+          </div>
+          <div className="mt-10 flex flex-col items-center gap-2">
+             <span className="font-sans text-[11px] text-blue-600 font-black tracking-[0.4em] uppercase animate-pulse">
+                АНАЛИЗ БИОМЕТРИКИ
+             </span>
+             <span className="text-[9px] text-slate-400 uppercase tracking-widest font-bold">Mediapipe Engine v3.0</span>
+          </div>
+        </div>
+      )}
+
+      {/* Error State */}
+      {data.error && (
+        <div className="absolute inset-0 bg-white p-8 flex flex-col items-center justify-center text-center z-50">
+          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mb-6">
+            <AlertCircle className="w-8 h-8 text-red-500" />
+          </div>
+          <p className="text-sm font-bold text-slate-800 mb-2 uppercase tracking-wide">Ошибка Детекции</p>
+          <p className="text-xs font-medium text-slate-500 max-w-[200px] mb-8 leading-relaxed italic">"{data.error}"</p>
+          <button 
+            onClick={() => fileInputRef.current?.click()}
+            className="bg-slate-900 text-white px-8 py-3 rounded font-bold text-[10px] tracking-widest uppercase hover:bg-slate-800 transition-colors"
+          >
+            ПОПРОБОВАТЬ СНОВА
+          </button>
+        </div>
+      )}
+
+      <input 
+        type="file" 
+        ref={fileInputRef}
+        onChange={(e) => e.target.files?.[0] && onSelect(e.target.files[0])}
+        className="hidden" 
+        accept="image/*"
+      />
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 {
-  "name": "Идеальное Сравнение: До и После",
-  "description": "Автоматическое выравнивание и объединение фотографий \"до\" и \"после\" с помощью ИИ для идеального сравнения.",
+  "name": "Pro-Align Collage",
+  "description": "Auto-scaling 'Before/After' collage maker using AI pose detection for perfect height alignment.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

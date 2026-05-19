@@ -1,0 +1,8 @@
+version: '3.8'
+services:
+  foto_app:
+    build: .
+    container_name: foto_app
+    ports:
+      - "3004:80"  # Снаружи 3004, внутри 80
+    restart: always

@@ -236,7 +236,7 @@ export default function App() {
         </div>
 
         {/* Global Settings Panel */}
-        <div className="w-full lg:w-[320px] shrink-0 sticky top-10">
+        <div className="w-full lg:w-[320px] shrink-0 sticky top-10 flex flex-col gap-6">
           <div className="p-5 bg-white border border-slate-200 rounded-xl shadow-sm">
             <div className="flex items-center gap-2 mb-6 border-b border-slate-100 pb-3">
               <div className="w-1.5 h-4 bg-blue-600 rounded-full" />
@@ -265,6 +265,52 @@ export default function App() {
             <div className="space-y-2">
               <Toggle label="Диагностическая сетка" active={showGrid} onClick={() => setShowGrid(!showGrid)} />
               <Toggle label="Центральная ось" active={showAxis} onClick={() => setShowAxis(!showAxis)} />
+            </div>
+          </div>
+
+          {/* Рекомендации по съёмке */}
+          <div className="p-5 bg-slate-900 text-white border border-slate-800 rounded-xl shadow-xl">
+            <div className="flex items-center gap-2 mb-4 border-b border-slate-800 pb-3">
+              <Camera className="w-4 h-4 text-blue-400" />
+              <h3 className="text-[11px] font-black text-slate-100 uppercase tracking-widest">Рекомендации к фото</h3>
+            </div>
+            
+            <div className="space-y-4">
+              <div className="flex gap-3">
+                <div className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-900/50 border border-blue-500 flex items-center justify-center text-[10px] font-bold text-blue-400">
+                  1
+                </div>
+                <div>
+                  <h4 className="text-[11px] font-bold text-slate-100 uppercase tracking-wider mb-1">Полный рост</h4>
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    Снимайте строго во весь рост (от макушки до кончиков пальцев ног). Стопы должны быть полностью видны и стоять на ровном полу.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-3">
+                <div className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-900/50 border border-blue-500 flex items-center justify-center text-[10px] font-bold text-blue-400">
+                  2
+                </div>
+                <div>
+                  <h4 className="text-[11px] font-bold text-slate-100 uppercase tracking-wider mb-1">Прямой ракурс</h4>
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    Держите камеру ровно, параллельно телу, на уровне талии. Избегайте наклона камеры вверх или вниз, чтобы не искажать геометрию.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-3">
+                <div className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-900/50 border border-blue-500 flex items-center justify-center text-[10px] font-bold text-blue-400">
+                  3
+                </div>
+                <div>
+                  <h4 className="text-[11px] font-bold text-slate-100 uppercase tracking-wider mb-1">Поза и контраст</h4>
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    Стойте в одинаковой осанке на обоих снимках. Одежда должна умеренно облегать тело и контрастировать с фоном сзади.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         </div>

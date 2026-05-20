@@ -33,7 +33,7 @@ export async function initPoseDetection() {
     await pose.initialize();
 
     pose.setOptions({
-      modelComplexity: 2,
+      modelComplexity: 2, // Heavy model for maximum precision (supports detailed line drawing futures)
       smoothLandmarks: true,
       enableSegmentation: false,
       smoothSegmentation: false,
@@ -50,11 +50,36 @@ export async function initPoseDetection() {
 export async function detectPose(imageElement: HTMLImageElement): Promise<Results> {
   const pose = await initPoseDetection();
   
+  // Downscale image if it exceeds 1024px in width or height to drastically optimize performance
+  // Normalization stays identical because coordinates are returned relative to image borders (0.0 to 1.0)
+  const maxDim = 1024;
+  let source: HTMLImageElement | HTMLCanvasElement = imageElement;
+  
+  if (imageElement.width > maxDim || imageElement.height > maxDim) {
+    const canvas = document.createElement('canvas');
+    let { width, height } = imageElement;
+    if (width > height) {
+      height = Math.round((height * maxDim) / width);
+      width = maxDim;
+    } else {
+      width = Math.round((width * maxDim) / height);
+      height = maxDim;
+    }
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(imageElement, 0, 0, width, height);
+      source = canvas;
+      console.log(`AI: Downscaling image from ${imageElement.width}x${imageElement.height} to ${width}x${height} for fast estimation`);
+    }
+  }
+  
   return new Promise<Results>((resolve, reject) => {
-    // Timeout to prevent permanent hang
+    // Increased timeout to 30000ms to avoid errors on slower devices or slow CDN downloads
     const timeout = setTimeout(() => {
-      reject(new Error("Превышено время ожидания обработки (15 сек). Попробуйте другое фото или обновите страницу."));
-    }, 15000);
+      reject(new Error("Превышено время обработки (30 сек). Пожалуйста, сделайте фото менее объемным, попробуйте другое изображение или обновите страницу."));
+    }, 30000);
 
     // Chain to ensure only one image is processed by the Mediapipe instance at a time
     processingQueue = processingQueue.then(async () => {
@@ -68,7 +93,7 @@ export async function detectPose(imageElement: HTMLImageElement): Promise<Result
           });
         });
 
-        await pose.send({ image: imageElement });
+        await pose.send({ image: source });
         const results = await resultsPromise;
         
         console.log("AI: Analysis complete.");

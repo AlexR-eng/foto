@@ -1,4 +1,4 @@
-import { Pose, Results } from '@mediapipe/pose';
+import { PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 
 // MediaPipe keypoint indices
 export const POSE_LANDMARKS = {
@@ -7,6 +7,8 @@ export const POSE_LANDMARKS = {
   RIGHT_SHOULDER: 12,
   LEFT_HIP: 23,
   RIGHT_HIP: 24,
+  LEFT_KNEE: 25,
+  RIGHT_KNEE: 26,
   LEFT_ANKLE: 27,
   RIGHT_ANKLE: 28,
   LEFT_HEEL: 29,
@@ -17,38 +19,38 @@ export const POSE_LANDMARKS = {
   RIGHT_EYE: 5,
 };
 
-let posePromise: Promise<Pose> | null = null;
-let processingQueue: Promise<void> = Promise.resolve();
+export interface Results {
+  poseLandmarks: any[] | null | undefined;
+}
+
+let landmarkerPromise: Promise<PoseLandmarker> | null = null;
 
 export async function initPoseDetection() {
-  if (posePromise) return posePromise;
+  if (landmarkerPromise) return landmarkerPromise;
 
-  posePromise = (async () => {
-    const pose = new Pose({
-      locateFile: (file) => {
-        return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
+  landmarkerPromise = (async () => {
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm"
+    );
+
+    return PoseLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+        delegate: "GPU"
       },
-    });
-
-    await pose.initialize();
-
-    pose.setOptions({
-      modelComplexity: 2, // Heavy model for maximum precision (supports detailed line drawing futures)
-      smoothLandmarks: true,
-      enableSegmentation: false,
-      smoothSegmentation: false,
-      minDetectionConfidence: 0.35,
+      runningMode: "IMAGE",
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.35,
+      minPosePresenceConfidence: 0.35,
       minTrackingConfidence: 0.35,
     });
-
-    return pose;
   })();
 
-  return posePromise;
+  return landmarkerPromise;
 }
 
 export async function detectPose(imageElement: HTMLImageElement): Promise<Results> {
-  const pose = await initPoseDetection();
+  const landmarker = await initPoseDetection();
   
   // Downscale image if it exceeds 1024px in width or height to drastically optimize performance
   // Normalization stays identical because coordinates are returned relative to image borders (0.0 to 1.0)
@@ -74,44 +76,15 @@ export async function detectPose(imageElement: HTMLImageElement): Promise<Result
       console.log(`AI: Downscaling image from ${imageElement.width}x${imageElement.height} to ${width}x${height} for fast estimation`);
     }
   }
-  
-  return new Promise<Results>((resolve, reject) => {
-    // Increased timeout to 30000ms to avoid errors on slower devices or slow CDN downloads
-    const timeout = setTimeout(() => {
-      reject(new Error("Превышено время обработки (30 сек). Пожалуйста, сделайте фото менее объемным, попробуйте другое изображение или обновите страницу."));
-    }, 30000);
 
-    // Chain to ensure only one image is processed by the Mediapipe instance at a time
-    processingQueue = processingQueue.then(async () => {
-      try {
-        console.log("AI: Starting pose analysis...");
-        
-        // Wrap results listener in a promise for the current run
-        const resultsPromise = new Promise<Results>((res) => {
-          pose.onResults((results) => {
-            res(results);
-          });
-        });
+  console.log("AI: Starting pose analysis with modern MediaPipe 0.10.35...");
+  const result = landmarker.detect(source);
+  console.log("AI: Analysis complete.");
 
-        await pose.send({ image: source });
-        const results = await resultsPromise;
-        
-        console.log("AI: Analysis complete.");
-        clearTimeout(timeout);
-        resolve(results);
-      } catch (err) {
-        console.error("AI Error:", err);
-        clearTimeout(timeout);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      } finally {
-        // Clean up the global instance listener to avoid memory leaks/collisions
-        pose.onResults(() => {});
-      }
-    }).catch((err) => {
-      // Ensure the queue remains functional for the next request even if this one failed
-      console.warn("AI Queue: Item failed, moving to next task.", err);
-    });
-  });
+  // Map to the compatible Results type
+  return {
+    poseLandmarks: result.landmarks[0] || []
+  };
 }
 
 export interface AlignedDimensions {

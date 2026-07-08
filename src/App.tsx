@@ -30,6 +30,7 @@ export default function App() {
   // Overlay toggles
   const [showGrid, setShowGrid] = useState(false);
   const [showAxis, setShowAxis] = useState(false);
+  const [showAnatomy, setShowAnatomy] = useState(false);
 
   const processImage = async (file: File, type: 'before' | 'after') => {
     const setter = type === 'before' ? setBefore : setAfter;
@@ -191,6 +192,7 @@ export default function App() {
                         aspectRatio={aspectRatio}
                         showGrid={showGrid}
                         showAxis={showAxis}
+                        showAnatomy={showAnatomy}
                         onExport={() => {}}
                       />
                       
@@ -263,6 +265,7 @@ export default function App() {
 
             <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-4 px-1">Слои Анализа</h3>
             <div className="space-y-2">
+              <Toggle label="Анатомические линии" active={showAnatomy} onClick={() => setShowAnatomy(!showAnatomy)} />
               <Toggle label="Диагностическая сетка" active={showGrid} onClick={() => setShowGrid(!showGrid)} />
               <Toggle label="Центральная ось" active={showAxis} onClick={() => setShowAxis(!showAxis)} />
             </div>

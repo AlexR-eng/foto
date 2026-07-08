@@ -1,6 +1,6 @@
 {
   "name": "Pro-Align Collage",
-  "description": "Auto-scaling 'Before/After' collage maker using AI pose detection for perfect height alignment.",
+  "description": "Анализ и сравнение До/После ",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
